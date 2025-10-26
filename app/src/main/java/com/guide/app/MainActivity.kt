@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.guide.app.camera.CameraAnalyzer
+import com.guide.app.pathsense.PathSenseManager
 import com.guide.app.ui.theme.GuideAppTheme
 import java.util.Locale
 
@@ -29,7 +30,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var isServiceRunning by mutableStateOf(false)
     private var showDebugScreen by mutableStateOf(false)
+    private var showRegistrationScreen by mutableStateOf(false)
     private var hasOnboarded by mutableStateOf(false)
+    private var isRegistered by mutableStateOf(false)
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -46,22 +49,40 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         tts = TextToSpeech(this, this)
 
+        // Check if user is already registered
+        val prefs = getSharedPreferences("pathsense_prefs", MODE_PRIVATE)
+        isRegistered = prefs.getBoolean("is_registered", false)
+
+        // Initialize PathSense
+        PathSenseManager.initialize(this)
+
         setContent {
             GuideAppTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (showDebugScreen) {
-                        DebugScreen(
-                            onBack = { showDebugScreen = false }
-                        )
-                    } else {
-                        MainScreen(
-                            isServiceRunning = isServiceRunning,
-                            onToggle = { toggleService() },
-                            onTitleLongPress = { showDebugScreen = true }
-                        )
+                    when {
+                        showRegistrationScreen -> {
+                            RegistrationScreen(
+                                onRegister = { phone, name -> registerWithPathSense(phone, name) },
+                                onBack = { showRegistrationScreen = false }
+                            )
+                        }
+                        showDebugScreen -> {
+                            DebugScreen(
+                                onBack = { showDebugScreen = false }
+                            )
+                        }
+                        else -> {
+                            MainScreen(
+                                isServiceRunning = isServiceRunning,
+                                isRegistered = isRegistered,
+                                onToggle = { toggleService() },
+                                onTitleLongPress = { showDebugScreen = true },
+                                onRegisterClick = { showRegistrationScreen = true }
+                            )
+                        }
                     }
                 }
             }
@@ -124,6 +145,38 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tts?.speak("Guidance stopped", TextToSpeech.QUEUE_FLUSH, null, "stop")
     }
 
+    private fun registerWithPathSense(phone: String, name: String) {
+        PathSenseManager.registerUser(
+            context = this,
+            emergencyPhone = phone,
+            emergencyName = name
+        ) { success, message ->
+            runOnUiThread {
+                if (success) {
+                    // Save registration status
+                    val prefs = getSharedPreferences("pathsense_prefs", MODE_PRIVATE)
+                    prefs.edit().putBoolean("is_registered", true).apply()
+                    isRegistered = true
+                    showRegistrationScreen = false
+
+                    tts?.speak(
+                        "Emergency contact registered successfully",
+                        TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "registration_success"
+                    )
+                } else {
+                    tts?.speak(
+                        "Registration failed. Please check your network connection and try again",
+                        TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "registration_failed"
+                    )
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         tts?.stop()
@@ -135,8 +188,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 @Composable
 fun MainScreen(
     isServiceRunning: Boolean,
+    isRegistered: Boolean,
     onToggle: () -> Unit,
-    onTitleLongPress: () -> Unit
+    onTitleLongPress: () -> Unit,
+    onRegisterClick: () -> Unit
 ) {
     val buttonLabel = if (isServiceRunning) {
         "Pause Guidance"
@@ -174,6 +229,28 @@ fun MainScreen(
             Text(
                 text = buttonLabel,
                 style = MaterialTheme.typography.headlineMedium
+            )
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // PathSense registration button
+        OutlinedButton(
+            onClick = onRegisterClick,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (isRegistered) "Update Emergency Contact" else "Register Emergency Contact",
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
+
+        if (isRegistered) {
+            Text(
+                text = "Emergency contact registered",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 8.dp)
             )
         }
     }
@@ -220,6 +297,86 @@ fun DebugScreen(onBack: () -> Unit) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Back")
+        }
+    }
+}
+
+@Composable
+fun RegistrationScreen(
+    onRegister: (String, String) -> Unit,
+    onBack: () -> Unit
+) {
+    var phone by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var isRegistering by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "Emergency Contact",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(bottom = 32.dp)
+        )
+
+        Text(
+            text = "PathSense will monitor your navigation and send SMS alerts to this contact if you appear to be stuck or in danger.",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(bottom = 24.dp)
+        )
+
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            label = { Text("Phone Number") },
+            placeholder = { Text("+1234567890") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Emergency contact phone number" },
+            singleLine = true
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Contact Name (Optional)") },
+            placeholder = { Text("Emergency Contact") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Emergency contact name" },
+            singleLine = true
+        )
+
+        Spacer(modifier = Modifier.height(32.dp))
+
+        Button(
+            onClick = {
+                if (phone.isNotBlank()) {
+                    isRegistering = true
+                    val contactName = name.ifBlank { "Emergency Contact" }
+                    onRegister(phone, contactName)
+                }
+            },
+            enabled = phone.isNotBlank() && !isRegistering,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (isRegistering) "Registering..." else "Register")
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        OutlinedButton(
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !isRegistering
+        ) {
+            Text("Cancel")
         }
     }
 }

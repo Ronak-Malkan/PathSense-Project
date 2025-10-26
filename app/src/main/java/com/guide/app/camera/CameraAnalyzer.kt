@@ -8,6 +8,7 @@ import com.guide.app.feedback.CueManager
 import com.guide.app.inference.InferenceEngine
 import com.guide.app.inference.TfliteInferenceEngine
 import com.guide.app.models.ActionToken
+import com.guide.app.pathsense.PathSenseManager
 import com.guide.app.planning.Planner
 import com.guide.app.telemetry.AgentClient
 
@@ -51,6 +52,9 @@ object CameraAnalyzer {
             val token = Planner.decide(detections)
 
             lastToken = token
+
+            // Update PathSense with current state
+            PathSenseManager.updateState(token, detections)
 
             if (token != ActionToken.CLEAR) {
                 val now = System.currentTimeMillis()

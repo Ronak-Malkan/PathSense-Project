@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import com.guide.app.camera.CameraAnalyzer
+import com.guide.app.pathsense.PathSenseManager
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -29,6 +30,9 @@ class GuidanceService : LifecycleService(), TextToSpeech.OnInitListener {
 
         val notification = createNotification()
         startForeground(NOTIFICATION_ID, notification)
+
+        // Start PathSense session
+        PathSenseManager.startSession(this)
 
         startCamera()
     }
@@ -93,6 +97,9 @@ class GuidanceService : LifecycleService(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         super.onDestroy()
+
+        // Stop PathSense session
+        PathSenseManager.stopSession()
 
         cameraProvider?.unbindAll()
         analysisExecutor.shutdown()
